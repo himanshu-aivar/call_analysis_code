@@ -1,0 +1,55 @@
+# PCA WhisperX + Pyannote Batch Container - AWS Batch Job
+FROM nvidia/cuda:12.1.1-cudnn8-devel-ubuntu22.04
+ENV DEBIAN_FRONTEND=noninteractive
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
+# Install system dependencies
+RUN apt-get update && apt-get install -y \
+    python3.10 \
+    python3.10-dev \
+    python3-pip \
+    git \
+    wget \
+    curl \
+    ffmpeg \
+    libsndfile1 \
+    build-essential \
+    cmake \
+    pkg-config \
+    libffi-dev \
+    libssl-dev \
+    libopenblas-dev \
+    liblapack-dev \
+    portaudio19-dev \
+    && rm -rf /var/lib/apt/lists/*
+# Create symbolic link for python and pip
+RUN ln -sf /usr/bin/python3.10 /usr/bin/python && \
+    ln -sf /usr/bin/pip3 /usr/bin/pip
+WORKDIR /app
+# Copy requirements
+COPY requirements.txt .
+# Install Python dependencies (ensure pip is for python3.10)
+RUN python3.10 -m pip install --upgrade pip
+RUN python3.10 -m pip install --no-cache-dir --timeout=300 --retries=3 -r requirements.txt
+# (Optional) If torchmetrics is NOT in requirements.txt, uncomment the line below
+# RUN python3.10 -m pip install --no-cache-dir torchmetrics
+# Copy application code
+COPY batch_entrypoint.py .
+COPY helpers.py .
+COPY audio_process.py .
+#COPY optimal_config.py .
+COPY data/ ./data/
+
+
+# Create cache and models directori
+RUN mkdir -p /app/cache /app/models
+# Make entrypoint executable
+RUN chmod +x batch_entrypoint.py
+# Create non-root user
+RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD python3.10 -c "import torch; print('GPU available:', torch.cuda.is_available())" || exit 1
+USER appuser
+# Set the entrypoint for batch processing
+ENTRYPOINT ["python3.10", "batch_entrypoint.py"]
