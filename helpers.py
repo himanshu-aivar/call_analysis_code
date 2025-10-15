@@ -335,8 +335,70 @@ def transcribe_with_ensemble(audio_path: str, call_id: str, ensemble_models: Dic
     logger.info(f"Running transcription with active model: {active_model}")
     
     if active_model == "sarvam_ai":
-        # Use Sarvam AI for transcription
-        logger.info("Running Sarvam AI transcription...")
+        # Use improved diarization system instead of basic Sarvam AI
+        logger.info("Running improved multi-strategy diarization...")
+        
+        try:
+            from improved_diarization import improve_diarization_accuracy
+            
+            # Get HF token for WhisperX fallback
+            hf_token = HF_TOKEN if 'HF_TOKEN' in globals() else None
+            
+            # Run improved diarization
+            improved_result = improve_diarization_accuracy(audio_path, hf_token)
+            
+            if improved_result.get("success"):
+                logger.info(f"Improved diarization succeeded with strategy: {improved_result.get('strategy')} "
+                           f"and confidence: {improved_result.get('confidence', 0):.2f}")
+                
+                # Prepare final output using improved diarization result
+                final_output = {
+                    "call_id": call_id,
+                    "ensemble_transcription": improved_result["transcription"],
+                    "confidence": improved_result.get("confidence", 0.0),
+                    "strategy": f"improved_diarization_{improved_result.get('strategy')}",
+                    "language": improved_result.get("language", "hi"),
+                    "stats": {
+                        "total_models": 1,
+                        "successful_models": 1,
+                        "final_words": len(improved_result["transcription"].split()),
+                        "final_chars": len(improved_result["transcription"])
+                    },
+                    "processing_summary": {
+                        "improved_diarization": {
+                            "success": True,
+                            "strategy": improved_result.get("strategy"),
+                            "confidence": improved_result.get("confidence", 0.0),
+                            "attempted_strategies": improved_result.get("attempted_strategies", []),
+                            "language": improved_result.get("language", "hi"),
+                            "processing_time": 0  # TODO: Add timing
+                        }
+                    },
+                    "individual_transcriptions": {
+                        "improved_diarization": improved_result["transcription"]
+                    },
+                    "sarvam_segments": improved_result.get("segments", []),
+                    "diarization_metadata": {
+                        "audio_characteristics": improved_result.get("audio_characteristics", {}),
+                        "all_results": improved_result.get("all_results", {}),
+                        "llm_corrected": improved_result.get("llm_corrected", False)
+                    }
+                }
+                
+                return final_output
+            
+            else:
+                logger.warning(f"Improved diarization failed: {improved_result.get('reason')}, falling back to basic Sarvam AI")
+                # Fallback to original Sarvam AI
+                sarvam_result = transcribe_with_sarvam(ensemble_models["sarvam_ai"], audio_path)
+                
+        except Exception as e:
+            logger.error(f"Improved diarization system failed: {e}, falling back to basic Sarvam AI")
+            # Fallback to original Sarvam AI
+            sarvam_result = transcribe_with_sarvam(ensemble_models["sarvam_ai"], audio_path)
+        
+        # Fallback: Use basic Sarvam AI for transcription
+        logger.info("Running basic Sarvam AI transcription...")
         sarvam_result = transcribe_with_sarvam(ensemble_models["sarvam_ai"], audio_path)
         
         # Prepare final output using Sarvam AI result
@@ -344,7 +406,7 @@ def transcribe_with_ensemble(audio_path: str, call_id: str, ensemble_models: Dic
             "call_id": call_id,
             "ensemble_transcription": sarvam_result["transcription"],
             "confidence": 1.0 if sarvam_result["success"] else 0.0,
-            "strategy": "sarvam_ai_only",
+            "strategy": "sarvam_ai_fallback",
             "language": sarvam_result.get("language", "hi"),
             "stats": {
                 "total_models": 1,
